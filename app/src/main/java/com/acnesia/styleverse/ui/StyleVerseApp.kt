@@ -467,9 +467,9 @@ private fun StyleVerseContent(
                     settings.edit().clear().apply()
                     withContext(Dispatchers.IO) { File(context.filesDir, "clothing").deleteRecursively() }
                     mode = "MANUAL"
-                    appearance = "AUTO"
+                    onAppearance("AUTO")
                     providerConfig = ProviderConfig()
-                    settings.edit().putString("mode", mode).putString("appearance", appearance).apply()
+                    settings.edit().putString("mode", mode).apply()
                     preview = null
                     previewSaved = false
                     secretRevision++
@@ -485,8 +485,10 @@ private fun copyPhoto(context: Context, uri: Uri): String? {
     val directory = File(context.filesDir, "clothing").apply { mkdirs() }
     val target = File(directory, "${UUID.randomUUID()}.image")
     return runCatching {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(target).use { output ->
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Photo inaccessible")
+        input.use {
+            target.outputStream().use { output ->
                 val buffer = ByteArray(32 * 1024)
                 var total = 0L
                 while (true) {
@@ -497,7 +499,7 @@ private fun copyPhoto(context: Context, uri: Uri): String? {
                     output.write(buffer, 0, size)
                 }
             }
-        } ?: throw IllegalStateException("Photo inaccessible")
+        }
         require(target.length() > 0L) { "Le fichier image est vide." }
         target.absolutePath
     }.onFailure { target.delete() }.getOrNull()
