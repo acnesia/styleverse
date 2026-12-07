@@ -54,6 +54,14 @@ jobs:
           path: artifacts/screenshots/*.png
           if-no-files-found: error
           retention-days: 14
+      - name: Save lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: StyleVerse-lint-report-${{ github.sha }}
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 7
 
   release:
     needs: verify
