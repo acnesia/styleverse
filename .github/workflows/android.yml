@@ -1,0 +1,113 @@
+name: Android CI and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['styleverse-v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: styleverse-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Unit tests, Android lint, and APK build
+        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Install and launch the actual APK on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/smoke-test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StyleVerse-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StyleVerse-captures-${{ github.sha }}
+          path: artifacts/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/styleverse-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SIGNING_KEYSTORE_BASE64: ${{ secrets.STYLEVERSE_KEYSTORE_BASE64 }}
+      SIGNING_KEY_ALIAS: ${{ secrets.STYLEVERSE_KEY_ALIAS }}
+      SIGNING_STORE_PASSWORD: ${{ secrets.STYLEVERSE_STORE_PASSWORD }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.STYLEVERSE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: actions/download-artifact@v4
+        with:
+          name: StyleVerse-captures-${{ github.sha }}
+          path: artifacts/screenshots
+      - name: Require the permanent signing key
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEYSTORE_BASE64"
+          test -n "$SIGNING_KEY_ALIAS"
+          test -n "$SIGNING_STORE_PASSWORD"
+          test -n "$SIGNING_KEY_PASSWORD"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/styleverse-upload.jks"
+          echo "STYLEVERSE_KEYSTORE_PATH=$RUNNER_TEMP/styleverse-upload.jks" >> "$GITHUB_ENV"
+          echo "STYLEVERSE_KEY_ALIAS=$SIGNING_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "STYLEVERSE_STORE_PASSWORD=$SIGNING_STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "STYLEVERSE_KEY_PASSWORD=$SIGNING_KEY_PASSWORD" >> "$GITHUB_ENV"
+          VERSION="${GITHUB_REF_NAME#styleverse-v}"
+          IFS=. read -r VERSION_MAJOR VERSION_MINOR VERSION_PATCH <<< "$VERSION"
+          [[ "$VERSION_MAJOR" =~ ^[0-9]+$ && "$VERSION_MINOR" =~ ^[0-9]+$ && "$VERSION_PATCH" =~ ^[0-9]+$ ]]
+          VERSION_CODE=$((VERSION_MAJOR * 1000000 + VERSION_MINOR * 1000 + VERSION_PATCH))
+          echo "STYLEVERSE_VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
+          echo "STYLEVERSE_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          gradle --no-daemon :app:assembleRelease
+          mv app/build/outputs/apk/release/app-release.apk "StyleVerse-${GITHUB_REF_NAME#styleverse-v}.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "StyleVerse-${GITHUB_REF_NAME#styleverse-v}.apk"
+          sha256sum "StyleVerse-${GITHUB_REF_NAME#styleverse-v}.apk" > "StyleVerse-${GITHUB_REF_NAME#styleverse-v}.apk.sha256"
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: StyleVerse ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            StyleVerse-*.apk
+            StyleVerse-*.apk.sha256
+            artifacts/screenshots/*.png
