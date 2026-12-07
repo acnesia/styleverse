@@ -22,8 +22,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,8 +70,9 @@ fun MetricCard(label: String, value: String, caption: String, modifier: Modifier
 
 @Composable
 fun PhotoTile(path: String, modifier: Modifier = Modifier, rounded: Int = 20) {
-    val bitmap: ImageBitmap? by produceState(initialValue = null, key1 = path) {
-        value = withContext(Dispatchers.IO) {
+    var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(path) {
+        bitmap = withContext(Dispatchers.IO) {
             if (path.isBlank()) null else runCatching {
                 PhotoDecoder.decode(path, maxDimension = 1200)?.asImageBitmap()
             }.getOrNull()
